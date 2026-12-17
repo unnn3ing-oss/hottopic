@@ -3,115 +3,39 @@ const assert = require('node:assert/strict');
 const { createRequire } = require('node:module');
 const qpt = createRequire(__filename)('../web/qpt.js');
 
-const ORIGIN = 'https://unnn3ing-oss.github.io';
+const item = { url: 'https://news.tvbs.com.tw/cars/4032757', titles: [{ t: 'A\n第二行' }, { t: 'B' }] };
 
-// 假 window：記錄監聽與 postMessage，可手動 emit；假計時器可手動觸發
-function fakeWin() {
-  const listeners = [];
-  const win = {
-    location: { origin: ORIGIN },
-    posted: [],
-    removed: [],
-    addEventListener(type, fn) { if (type === 'message') listeners.push(fn); },
-    removeEventListener(type, fn) { win.removed.push(fn); const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); },
-    postMessage(msg, target) { win.posted.push({ msg, target }); },
-    emit(event) { listeners.slice().forEach(fn => fn(event)); },
-    listenerCount() { return listeners.length; }
-  };
-  return win;
+function parse(link) {
+  const u = new URL(link);
+  return { origin: u.origin, path: u.pathname, url: u.searchParams.get('url'), title: u.searchParams.get('title'), keys: [...u.searchParams.keys()] };
 }
-function fakeTimers() {
-  const pending = [];
-  return {
-    setTimeout(fn, ms) { pending.push({ fn, ms, live: true }); return pending.length - 1; },
-    clearTimeout(id) { if (pending[id]) pending[id].live = false; },
-    fire() { pending.filter(p => p.live).forEach(p => { p.live = false; p.fn(); }); },
-    pending
-  };
-}
-const ack = (win, nonce, extra) => ({ source: win, origin: ORIGIN, data: Object.assign({ source: 'quickpattern', type: 'ack', nonce: nonce, ok: true, opened: true }, extra) });
-const item = { url: 'https://news.tvbs.com.tw/x', titles: [{ t: 'A' }, { t: 'B' }] };
 
-test('buildMessage 取目前輪播的那版', () => {
-  const m = qpt.buildMessage(item, 1, 'n1');
-  assert.deepEqual(m, { source: 'hottopic', type: 'send-to-quickpattern', v: 1, nonce: 'n1', url: item.url, title: 'B' });
+test('buildLink 指向小編工具箱新站，帶網址與目前輪播那版的改標（含換行）', () => {
+  const m = parse(qpt.buildLink(item, 0));
+  assert.equal(m.origin, 'https://newscard-hstool.pages.dev');
+  assert.equal(m.path, '/');
+  assert.equal(m.url, item.url);
+  assert.equal(m.title, 'A\n第二行');
+  assert.equal(parse(qpt.buildLink(item, 1)).title, 'B');
 });
 
-test('buildMessage 沒有改標時省略 title', () => {
-  const m = qpt.buildMessage({ url: item.url, titles: [] }, 0, 'n1');
-  assert.equal('title' in m, false);
-  assert.equal('title' in qpt.buildMessage({ url: item.url }, 0, 'n1'), false);
+test('buildLink 沒有改標時省略 title，只帶網址', () => {
+  assert.deepEqual(parse(qpt.buildLink({ url: item.url, titles: [] }, 0)).keys, ['url']);
+  assert.deepEqual(parse(qpt.buildLink({ url: item.url }, 0)).keys, ['url']);
+  assert.deepEqual(parse(qpt.buildLink({ url: item.url, titles: [{ t: '' }] }, 0)).keys, ['url']);
 });
 
-test('send：ack ok+opened → opened', async () => {
-  const win = fakeWin(), t = fakeTimers();
-  const p = qpt.send({ win, item, pos: 0, nonce: 'n1', setTimeout: t.setTimeout, clearTimeout: t.clearTimeout });
-  win.emit(ack(win, 'n1'));
-  assert.deepEqual(await p, { status: 'opened' });
+test('buildLink 的網址與標題要完整編碼（& # ? 空白不會截斷參數）', () => {
+  const m = parse(qpt.buildLink({ url: 'https://news.tvbs.com.tw/x/1?a=1&b=2', titles: [{ t: 'Q&A #1 ?= 好' }] }, 0));
+  assert.equal(m.url, 'https://news.tvbs.com.tw/x/1?a=1&b=2');
+  assert.equal(m.title, 'Q&A #1 ?= 好');
+  assert.deepEqual(m.keys, ['url', 'title']);
 });
 
-test('send：ack ok 但 opened:false → not_opened', async () => {
-  const win = fakeWin(), t = fakeTimers();
-  const p = qpt.send({ win, item, pos: 0, nonce: 'n1', setTimeout: t.setTimeout, clearTimeout: t.clearTimeout });
-  win.emit(ack(win, 'n1', { opened: false }));
-  assert.deepEqual(await p, { status: 'not_opened' });
-});
-
-test('send：ack ok:false → rejected 且帶 error', async () => {
-  const win = fakeWin(), t = fakeTimers();
-  const p = qpt.send({ win, item, pos: 0, nonce: 'n1', setTimeout: t.setTimeout, clearTimeout: t.clearTimeout });
-  win.emit(ack(win, 'n1', { ok: false, opened: false, error: 'bad_url' }));
-  assert.deepEqual(await p, { status: 'rejected', error: 'bad_url' });
-});
-
-test('send：沒有 ack，逾時（800 毫秒）→ no_extension', async () => {
-  const win = fakeWin(), t = fakeTimers();
-  const p = qpt.send({ win, item, pos: 0, nonce: 'n1', setTimeout: t.setTimeout, clearTimeout: t.clearTimeout });
-  assert.equal(t.pending[0].ms, 800);
-  t.fire();
-  assert.deepEqual(await p, { status: 'no_extension' });
-});
-
-test('send 忽略別人的 ack（nonce／source／origin／data.source 不符）', async () => {
-  const win = fakeWin(), t = fakeTimers();
-  const p = qpt.send({ win, item, pos: 0, nonce: 'n1', setTimeout: t.setTimeout, clearTimeout: t.clearTimeout });
-  win.emit(ack(win, 'other'));
-  win.emit(Object.assign(ack(win, 'n1'), { source: {} }));
-  win.emit(Object.assign(ack(win, 'n1'), { origin: 'https://evil.example' }));
-  win.emit({ source: win, origin: ORIGIN, data: { source: 'hottopic', type: 'ack', nonce: 'n1', ok: true, opened: true } });
-  win.emit({ source: win, origin: ORIGIN, data: null });
-  t.fire();
-  assert.deepEqual(await p, { status: 'no_extension' });
-});
-
-test('send 結束後移除同一個監聽（成功與逾時兩條路徑）', async () => {
-  for (const mode of ['ack', 'timeout']) {
-    const win = fakeWin(), t = fakeTimers();
-    const p = qpt.send({ win, item, pos: 0, nonce: 'n1', setTimeout: t.setTimeout, clearTimeout: t.clearTimeout });
-    assert.equal(win.listenerCount(), 1);
-    if (mode === 'ack') win.emit(ack(win, 'n1')); else t.fire();
-    await p;
-    assert.equal(win.listenerCount(), 0, mode);
-    assert.equal(win.removed.length, 1, mode);
+test('buildLink 只接受 https://news.tvbs.com.tw/ 的網址，其餘回傳空字串', () => {
+  for (const u of ['', null, undefined, 'not a url', 'http://news.tvbs.com.tw/x/1', 'https://example.com/x/1',
+    'https://news.tvbs.com.tw.evil.com/x/1', 'https://user:pw@news.tvbs.com.tw/x/1', 'javascript:alert(1)']) {
+    assert.equal(qpt.buildLink({ url: u, titles: [{ t: 'T' }] }, 0), '', String(u));
   }
-});
-
-test('連按兩次互不干擾', async () => {
-  const win = fakeWin(), t = fakeTimers();
-  const p1 = qpt.send({ win, item, pos: 0, nonce: 'n1', setTimeout: t.setTimeout, clearTimeout: t.clearTimeout });
-  const p2 = qpt.send({ win, item, pos: 1, nonce: 'n2', setTimeout: t.setTimeout, clearTimeout: t.clearTimeout });
-  win.emit(ack(win, 'n2', { opened: false }));
-  win.emit(ack(win, 'n1', { opened: true }));
-  assert.deepEqual(await p2, { status: 'not_opened' });
-  assert.deepEqual(await p1, { status: 'opened' });
-});
-
-test('postMessage 的目標 origin 是 win.location.origin，不是 *', async () => {
-  const win = fakeWin(), t = fakeTimers();
-  const p = qpt.send({ win, item, pos: 1, nonce: 'n1', setTimeout: t.setTimeout, clearTimeout: t.clearTimeout });
-  assert.equal(win.posted.length, 1);
-  assert.equal(win.posted[0].target, ORIGIN);
-  assert.equal(win.posted[0].msg.title, 'B');
-  t.fire();
-  await p;
+  assert.equal(qpt.buildLink(null, 0), '');
 });
