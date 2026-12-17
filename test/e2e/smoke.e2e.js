@@ -369,53 +369,64 @@ test('新增：依網址自動選分類；手動改過分類就不再覆蓋', as
   assert.equal(await page.inputValue('#fCat'), '娛樂');
 });
 
-// ---- 直接產圖：新分頁開「小編工具箱」新站（?url=…&title=…）；測試中攔截該站，不真的連出去 ----
-const TOOLBOX = 'https://newscard-hstool.pages.dev';
+// ---- 直接產圖：新分頁開「小編工具箱」，握手後用 postMessage 送資料；測試中用假頁面取代該站，不真的連出去 ----
+const TOOLBOX = 'https://toolbox-site.19jpz-3.workers.dev';
 const toastText = (page) => page.evaluate(() => document.getElementById('toast').textContent);
 const waitToast = (page, text) => page.waitForFunction((x) => document.getElementById('toast').textContent === x, text);
-async function stubToolbox(page) {
-  await page.context().route(TOOLBOX + '/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>toolbox</title>' }));
+// 假的工具箱：確認 window.opener 還在、向 opener 發 ready（nonce 固定）、把收到的訊息記在 window.__got。
+// mode 'silent'＝不發 ready（模擬還沒更新的舊站）；'wrong'＝用錯的 origin 之外的格式發（格式錯誤的 ready）
+async function stubToolbox(page, mode) {
+  await page.context().route(TOOLBOX + '/**', (r) => r.fulfill({
+    status: 200, contentType: 'text/html',
+    body: '<!doctype html><title>toolbox</title><script>' +
+      'window.__hasOpener = !!window.opener; window.__got = [];' +
+      'window.addEventListener("message", function (e) { window.__got.push({ origin: e.origin, data: e.data }); });' +
+      (mode === 'silent' ? '' : 'if (window.opener) window.opener.postMessage(' + (mode === 'bad' ? '{ source: "tbx-shell", type: "handoff-ready", v: 1 }' : '{ source: "tbx-shell", type: "handoff-ready", v: 1, nonce: "nonce-abc" }') + ', "*");') +
+      '</script>'
+  }));
 }
-// 按下「直接產圖」，回傳新分頁解析後的網址參數
+// 按下「直接產圖」，回傳新分頁（假工具箱）收到的資料與 opener 狀態
 async function clickQpt(page) {
   const popup = page.context().waitForEvent('page');
   await page.click('#card [data-act=qpt]');
   const np = await popup;
-  const u = new URL(np.url());
+  await np.waitForFunction(() => window.__got && window.__got.length > 0, null, { timeout: 5000 });
+  const r = await np.evaluate(() => ({ hasOpener: window.__hasOpener, got: window.__got, href: location.href }));
   await np.close();
-  return { origin: u.origin, path: u.pathname, url: u.searchParams.get('url'), title: u.searchParams.get('title'), keys: [...u.searchParams.keys()] };
+  return r;
 }
 
-test('直接產圖：新分頁開小編工具箱，帶網址與卡片目前的改標', async (t) => {
+test('直接產圖：新分頁開小編工具箱（保留 opener），握手後送出網址與卡片目前的改標', async (t) => {
   const { page } = await open(t);
   await stubToolbox(page);
   await connect(page);
   await pick(page, '4032757');
-  const m = await clickQpt(page);
-  assert.equal(m.origin, TOOLBOX);
-  assert.equal(m.url, 'https://news.tvbs.com.tw/cars/4032757');
-  assert.equal(m.title, '定期保養的 5 個重點\n第 3 項最多人漏掉');
-  await waitToast(page, '已在新分頁開啟小編工具箱');
+  const r = await clickQpt(page);
+  assert.equal(r.hasOpener, true, '不能用 noopener，否則工具箱無法握手');
+  assert.equal(r.href, TOOLBOX + '/', '不帶網址參數（資料不放在連結上）');
+  assert.equal(r.got.length, 1);
+  assert.deepEqual(r.got[0].data, { source: 'hottopic', type: 'handoff', v: 1, nonce: 'nonce-abc', url: 'https://news.tvbs.com.tw/cars/4032757', title: '定期保養的 5 個重點\n第 3 項最多人漏掉' });
+  await waitToast(page, '已送到小編工具箱');
 });
 
-test('直接產圖：輪播到第 2 版後，帶的是第 2 版標題', async (t) => {
+test('直接產圖：輪播到第 2 版後，送的是第 2 版標題', async (t) => {
   const { page } = await open(t);
   await stubToolbox(page);
   await connect(page);
   await pick(page, '4032757');
   await page.locator('#card .dot').nth(1).click();
   await page.waitForFunction(() => [].findIndex.call(document.querySelectorAll('#card .dot'), (d) => d.classList.contains('on')) === 1);
-  assert.equal((await clickQpt(page)).title, '愛車多久該保養一次？\n行家：別等警示燈亮');
+  assert.equal((await clickQpt(page)).got[0].data.title, '愛車多久該保養一次？\n行家：別等警示燈亮');
 });
 
-test('直接產圖：沒有改標的新聞只帶網址、不帶 title', async (t) => {
+test('直接產圖：沒有改標的新聞只送網址、不帶 title', async (t) => {
   const { page } = await open(t);
   await stubToolbox(page);
   await connect(page);
   await pick(page, '4028301');
-  const m = await clickQpt(page);
-  assert.equal(m.url, 'https://news.tvbs.com.tw/local/4028301');
-  assert.deepEqual(m.keys, ['url']);
+  const d = (await clickQpt(page)).got[0].data;
+  assert.equal(d.url, 'https://news.tvbs.com.tw/local/4028301');
+  assert.equal('title' in d, false);
 });
 
 test('直接產圖：不會把新聞標記為已使用，也不影響「先複製標題、再複製留言」的自動標記', async (t) => {
@@ -432,6 +443,20 @@ test('直接產圖：不會把新聞標記為已使用，也不影響「先複�
   await card.locator('[data-act=cnote]').click();
   await page.waitForFunction(() => document.getElementById('toast').textContent.includes('記錄第 1 版使用'));
   assert.deepEqual(markCalls(api), [{ id: '4032757', ver: 1 }]);
+});
+
+test('直接產圖：格式不對的 ready（沒有 nonce）→ 不送資料', async (t) => {
+  const { page } = await open(t);
+  await stubToolbox(page, 'bad');
+  await connect(page);
+  await pick(page, '4032757');
+  const popup = page.context().waitForEvent('page');
+  await page.click('#card [data-act=qpt]');
+  const np = await popup;
+  await np.waitForLoadState('load');
+  await np.waitForTimeout(400);
+  assert.deepEqual(await np.evaluate(() => window.__got), []);
+  await np.close();
 });
 
 test('直接產圖：沒有網址的新聞，按鈕是停用的', async (t) => {
@@ -453,6 +478,16 @@ test('直接產圖：非 TVBS 網址不開新分頁，改為複製網址並提�
   await waitToast(page, '小編工具箱只收 TVBS 新聞網址（news.tvbs.com.tw），已複製網址');
   assert.equal(await clip(page), 'https://example.com/a/1');
   assert.equal(opened, false);
+});
+
+test('直接產圖：新分頁被封鎖 → 複製網址並提示', async (t) => {
+  const { page } = await open(t);
+  await connect(page);
+  await pick(page, '4032757');
+  await page.evaluate(() => { window.open = () => null; });
+  await page.click('#card [data-act=qpt]');
+  await waitToast(page, '瀏覽器擋住了新分頁，請允許本站的彈出視窗後再試，已複製網址');
+  assert.equal(await clip(page), 'https://news.tvbs.com.tw/cars/4032757');
 });
 
 /* ---------- 顯示則數、排序選擇器與分頁 ---------- */

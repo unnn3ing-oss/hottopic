@@ -783,16 +783,15 @@
     else if (act === 'rother') jumpToRef(btn.getAttribute('data-id'));
   }
 
-  // 把網址與目前顯示的改標帶到「小編工具箱」新站（新分頁開啟，新站自動載入網址並以該改標直出）；
-  // 不改任何資料、不標記已使用。用 <a target=_blank> 點擊，比 window.open 不易被彈出視窗封鎖
+  // 把網址與目前顯示的改標送進「小編工具箱」：新分頁開啟、握手後用 postMessage 傳（寄件者由工具箱以 origin 驗證，見 qpt.js）。
+  // 不改任何資料、不標記已使用。要在點擊事件裡同步呼叫，window.open 才不會被封鎖
   function sendToQpt(it, p) {
-    var link = HotNewsQpt.buildLink(it, p);
-    if (!link) { copyText(it.url, '小編工具箱只收 TVBS 新聞網址（news.tvbs.com.tw），已複製網址'); return; }
-    var a = h('a', { href: link, target: '_blank', rel: 'noopener noreferrer', class: 'sr-copy', 'aria-hidden': 'true' });
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    toast('已在新分頁開啟小編工具箱');
+    HotNewsQpt.send({ win: window, item: it, pos: p }).then(function (r) {
+      if (r.status === 'sent') toast('已送到小編工具箱');
+      else if (r.status === 'bad_url') copyText(it.url, '小編工具箱只收 TVBS 新聞網址（news.tvbs.com.tw），已複製網址');
+      else if (r.status === 'blocked') copyText(it.url, '瀏覽器擋住了新分頁，請允許本站的彈出視窗後再試，已複製網址');
+      else copyText(it.url, '小編工具箱沒有回應（可能還沒更新到新版），已複製網址');
+    });
   }
 
   // 實際送出「已使用」。lead：提示文字的開頭（手動：已；複製留言觸發：已複製留言，並）
