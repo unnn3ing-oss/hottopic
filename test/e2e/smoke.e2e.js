@@ -369,7 +369,7 @@ test('新增：依網址自動選分類；手動改過分類就不再覆蓋', as
   assert.equal(await page.inputValue('#fCat'), '娛樂');
 });
 
-// ---- 直接產圖：新分頁開「小編工具箱」，握手後用 postMessage 送資料；測試中用假頁面取代該站，不真的連出去 ----
+// ---- 立即發布：新分頁開「小編工具箱」，握手後用 postMessage 送資料；測試中用假頁面取代該站，不真的連出去 ----
 const TOOLBOX = 'https://toolbox-site.19jpz-3.workers.dev';
 const toastText = (page) => page.evaluate(() => document.getElementById('toast').textContent);
 const waitToast = (page, text) => page.waitForFunction((x) => document.getElementById('toast').textContent === x, text);
@@ -385,7 +385,7 @@ async function stubToolbox(page, mode) {
       '</script>'
   }));
 }
-// 按下「直接產圖」，回傳新分頁（假工具箱）收到的資料與 opener 狀態
+// 按下「立即發布」，回傳新分頁（假工具箱）收到的資料與 opener 狀態
 async function clickQpt(page) {
   const popup = page.context().waitForEvent('page');
   await page.click('#card [data-act=qpt]');
@@ -396,7 +396,7 @@ async function clickQpt(page) {
   return r;
 }
 
-test('直接產圖：新分頁開小編工具箱（保留 opener），握手後送出網址與卡片目前的改標', async (t) => {
+test('立即發布：新分頁開小編工具箱（保留 opener），握手後送出網址與卡片目前的改標', async (t) => {
   const { page } = await open(t);
   await stubToolbox(page);
   await connect(page);
@@ -409,7 +409,7 @@ test('直接產圖：新分頁開小編工具箱（保留 opener），握手後�
   await waitToast(page, '已送到小編工具箱');
 });
 
-test('直接產圖：輪播到第 2 版後，送的是第 2 版標題', async (t) => {
+test('立即發布：輪播到第 2 版後，送的是第 2 版標題', async (t) => {
   const { page } = await open(t);
   await stubToolbox(page);
   await connect(page);
@@ -419,7 +419,7 @@ test('直接產圖：輪播到第 2 版後，送的是第 2 版標題', async (t
   assert.equal((await clickQpt(page)).got[0].data.title, '愛車多久該保養一次？\n行家：別等警示燈亮');
 });
 
-test('直接產圖：沒有改標的新聞只送網址、不帶 title', async (t) => {
+test('立即發布：沒有改標的新聞只送網址、不帶 title', async (t) => {
   const { page } = await open(t);
   await stubToolbox(page);
   await connect(page);
@@ -429,7 +429,7 @@ test('直接產圖：沒有改標的新聞只送網址、不帶 title', async (t
   assert.equal('title' in d, false);
 });
 
-test('直接產圖：不會把新聞標記為已使用，也不影響「先複製標題、再複製留言」的自動標記', async (t) => {
+test('立即發布：不會把新聞標記為已使用，也不影響「先複製標題、再複製留言」的自動標記', async (t) => {
   const { page, api } = await open(t);
   await stubToolbox(page);
   await connect(page);
@@ -445,7 +445,7 @@ test('直接產圖：不會把新聞標記為已使用，也不影響「先複�
   assert.deepEqual(markCalls(api), [{ id: '4032757', ver: 1 }]);
 });
 
-test('直接產圖：格式不對的 ready（沒有 nonce）→ 不送資料', async (t) => {
+test('立即發布：格式不對的 ready（沒有 nonce）→ 不送資料', async (t) => {
   const { page } = await open(t);
   await stubToolbox(page, 'bad');
   await connect(page);
@@ -459,7 +459,7 @@ test('直接產圖：格式不對的 ready（沒有 nonce）→ 不送資料', a
   await np.close();
 });
 
-test('直接產圖：沒有網址的新聞，按鈕是停用的', async (t) => {
+test('立即發布：沒有網址的新聞，按鈕是停用的', async (t) => {
   const { page, api } = await open(t);
   api.seed({ id: 'N9', cat: '生活', url: '', orig: '沒有網址的新聞', titles: [], note: '' });
   await connect(page);
@@ -467,7 +467,7 @@ test('直接產圖：沒有網址的新聞，按鈕是停用的', async (t) => {
   assert.equal(await page.locator('#card [data-act=qpt]').isDisabled(), true);
 });
 
-test('直接產圖：非 TVBS 網址不開新分頁，改為複製網址並提示', async (t) => {
+test('立即發布：非 TVBS 網址不開新分頁，改為複製網址並提示', async (t) => {
   const { page, api } = await open(t);
   api.seed({ id: 'X1', cat: '生活', url: 'https://example.com/a/1', orig: '外站新聞', titles: [{ ver: 1, t: '外站改標', last: null, count: 0 }], note: '' });
   await connect(page);
@@ -480,7 +480,7 @@ test('直接產圖：非 TVBS 網址不開新分頁，改為複製網址並提�
   assert.equal(opened, false);
 });
 
-test('直接產圖：新分頁被封鎖 → 複製網址並提示', async (t) => {
+test('立即發布：新分頁被封鎖 → 複製網址並提示', async (t) => {
   const { page } = await open(t);
   await connect(page);
   await pick(page, '4032757');
@@ -788,7 +788,7 @@ for (const w of [834, 320]) {
   });
 }
 
-// ---- 第二輪調整：搜尋不含小編文、選單滑動動畫、「直接產圖」綠色按鈕 ----
+// ---- 第二輪調整：搜尋不含小編文、選單滑動動畫、「立即發布」綠色按鈕 ----
 test('搜尋不比對小編文：只在小編文裡出現的字搜不到，標題與原標題仍可搜到', async (t) => {
   const { page, api } = await open(t);
   api.st.items.find((i) => i.id === '4031880').note = '只出現在小編文的獨特詞彙';
@@ -803,11 +803,11 @@ test('搜尋不比對小編文：只在小編文裡出現的字搜不到，標�
   assert.ok(await page.locator('.row').count() >= 1);
 });
 
-test('「直接產圖」按鈕套用綠底白字', async (t) => {
+test('「立即發布」按鈕套用綠底白字', async (t) => {
   const { page } = await open(t);
   await connectRows(page);
   const btn = page.locator('#card [data-act=qpt]');
-  assert.equal((await btn.textContent()).trim(), '直接產圖');
+  assert.equal((await btn.textContent()).trim(), '立即發布');
   const bg = await btn.evaluate((e) => getComputedStyle(e).backgroundColor);
   const [r, g, b] = bg.match(/\d+/g).map(Number);
   assert.ok(g > r + 40 && g > b + 40, '背景應為綠色，實際 ' + bg);

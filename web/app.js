@@ -309,7 +309,7 @@
         h('button', { type: 'button', class: 'btn', 'data-act': 'ctitle', disabled: !n || state.busy.has(it.id) }, '複製標題'),
         h('button', { type: 'button', class: 'btn', 'data-act': 'cnote' }, '複製留言'),
         h('button', { type: 'button', class: 'btn', 'data-act': 'curl', disabled: !it.url }, '複製網址'),
-        h('button', { type: 'button', class: 'btn go', 'data-act': 'qpt', disabled: !it.url }, '直接產圖'),
+        h('button', { type: 'button', class: 'btn go', 'data-act': 'qpt', disabled: !it.url }, '立即發布'),
         h('button', { type: 'button', class: 'btn primary' + (confirming ? ' confirm' : ''), 'data-act': 'mark', disabled: state.busy.has(it.id) }, markLabel(confirming, n, p)),
         h('button', { type: 'button', class: 'btn', 'data-act': 'edit' }, '編輯')));
   }
